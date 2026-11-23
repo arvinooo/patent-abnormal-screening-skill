@@ -27,8 +27,9 @@ import sys
 
 # ---------------------------------------------------------------- 常量（对齐 thresholds.md）
 T = {
-    "refs_stack": 12,      # 第十二条 结构堆砌：权1 部件数（仅发明）
-    "asm_stack": 5,        # 第十二条 结构堆砌：装配关系处数
+    "refs_stack": 12,      # 第十二条 结构堆砌：权1 不同部件数（仅发明）
+    "asm_stack": 8,        # 第十二条 结构堆砌：装配关系处数
+    "claim_n_stack": 5,    # 第十二条 结构堆砌：权利要求总数下限
     "refs_dep": 20,        # 第十一条第一项：权1 部件数
     "asm_dep": 4,          # 第十一条第一项：装配关系处数
     "dep_n": 6,            # 第十一条第一项：从权条数
@@ -46,8 +47,13 @@ T = {
 
 MODEL = (r"(?:CNN|LSTM|GRU|U-?Net|YOLO|Transformer|BERT|ResNet|GAN|卷积|神经网络|注意力|"
          r"特征图|损失函数|梯度|编码器|解码器|随机森林|支持向量机|决策树|聚类|回归模型|深度学习)")
-TESTRES = (r"(?:测试|检测|试验|实验|性能)(?:结果|数据)[^。；]{0,80}?\d+(?:\.\d+)?"
-           r"|(?:腐蚀率|除垢率|抗菌率|抗拉强度|伸长率|检出限|回收率|精密度|纯度)[^。；]{0,40}?\d+(?:\.\d+)?")
+TESTRES = (r"(?:腐蚀率|除垢率|抗菌率|抗拉强度|伸长率|检出限|回收率|精密度|纯度|准确率|识别率|"
+           r"识别准确率|误差|均方根误差|比容量|容量保持率|产率|转化率|收率|透过率|吸附容量|"
+           r"剥离强度|硬度|导电率|导热系数|活性)[^。；]{0,20}?"
+           r"(?:为|达到|达|≤|≥|<|>|不超过|小于|大于)?[^。；]{0,10}?\d+(?:\.\d+)?\s*"
+           r"(?:%|％|倍|mg|g|kg|mL|L|mm|cm|μm|nm|MPa|kPa|Pa|℃|h|min|s|dB|mAh/g|g/L|mg/L|ppm)"
+           r"|(?:测试|检测|试验|实验|性能)[^。；]{0,30}?(?:结果|数据)[^。；]{0,60}?"
+           r"(?:为|达到|达|≤|≥|<|>)[^。；]{0,20}?\d+(?:\.\d+)?")
 
 PARAM = (r"\d+(?:\.\d+)?\s*(?:%|％|mm|cm|℃|MPa|kPa|kg|g|L|mL|倍|r/min|rpm|min|s|h|"
          r"Hz|kHz|MHz|GHz|A|V|W|kW|N·m|dB|μm|nm|重量份|份|目|m/s|度|°|转|次)")
@@ -56,8 +62,10 @@ PROC = (r"(?:混合|搅拌|刮平|振实|抹平|养护|干燥|烘干|烧结|打�
         r"冷却|加热|浸渍|涂覆|挤压|拉伸|退火|淬火|破碎|筛分|过滤|沉淀|结晶|蒸馏|萃取|发酵|杀菌|"
         r"消毒|封装|贴装|刻蚀|镀膜|溅射)")
 STRUCT = (r"(?:壳体|支架|底座|法兰|螺栓|螺钉|气缸|电机|转轴|轴承|齿轮|导轨|弹簧|横梁|立柱|机架|"
-          r"工作台|夹具|传感器|滑块|丝杆|皮带|链轮|伸缩杆|连接板|安装板)")
-ASM = r"(?:固定连接|固定安装|固定设置|紧固连接|铰接|滑动连接|螺纹连接|转动连接|套设|设有|设置有)"
+          r"工作台|夹具|传感器|滑块|丝杆|皮带|链轮|伸缩杆|连接板|安装板|分光器|探测器|波导|"
+          r"激光器|光路|芯片|阵列)")
+ASM = (r"(?:固定连接|固定安装|固定设置|紧固连接|铰接|滑动连接|螺纹连接|转动连接|套设|设有|设置有|"
+       r"安装于|安装有|设置于|滑动设置|插接|卡接)")
 FORM = r"(?:数学描述为|公式为|如下式|计算公式|式[（(]\s*\d+\s*[）)]|其中[，,][A-Za-z][A-Za-z0-9_]{0,3}为)"
 QUANT_RESULT = (r"(?:为|达到|达|不超过|小于|高于|低于|≥|≤)[^。；]{0,18}?\d+(?:\.\d+)?\s*"
                 r"(?:%|％|倍|dB|μm|nm|MPa|kPa|mg/L|ppm|CFU|g/L|mPa·s|℃|h|min)")
@@ -192,8 +200,9 @@ def features(t: str) -> dict:
     f: dict = {}
     f["nchar"] = nchar
     f["claim_n"] = len(cl)
-    f["c1_refs"] = len(re.findall(r"[（(]\s*\d{1,3}\s*[）)]", c1))
+    f["c1_refs"] = len(set(re.findall(r"[（(]\s*(\d{1,3})\s*[）)]", c1)))
     f["c1_act"] = len(set(re.findall(ACT, c1)))
+    f["c1_eq"] = len(re.findall(r"[=＝]", c1))
     clauses = [s for s in re.split(r"[；;。]", c1) if s.strip()]
     f["c1_act_ratio"] = (round(sum(1 for s in clauses if re.search(ACT, s)) / len(clauses), 2)
                          if clauses else 0)
@@ -202,7 +211,9 @@ def features(t: str) -> dict:
     f["c1_struct"] = len(set(re.findall(STRUCT, c1)))
     f["c1_param"] = len(re.findall(PARAM, c1))
     f["c1_asm"] = len(re.findall(ASM, c1))
-    f["c1_unit"] = len(re.findall(r"(?:单元|模块)[，,、]?用于", claims))
+    f["c1_unit"] = len(re.findall(r"(?:单元|模块)\s*(?:[（(]\s*\d{1,3}\s*[）)])?\s*[，,、]?\s*用于", claims))
+    f["c1_data_struct"] = len(re.findall(r"(?:节点|传播边|时间约束|空间约束|字段名|数据字段|标识位|状态量)", c1))
+    f["auth_fields"] = len(re.findall(r"(?:公钥|私钥|密钥|序列号|设备标识|MAC地址|CPU编号|硬盘编号|证书|令牌)", claims))
     # 实施例只认编号列明的方案，说明性文字不计
     f["exp"] = len(set(re.findall(r"实施例\s*[一二三四五六七八九十\d]+(?![起般个])", desc)))
     f["form"] = len(re.findall(FORM, desc))
@@ -213,7 +224,8 @@ def features(t: str) -> dict:
     f["table"] = len(re.findall(r"表\s*\d+", desc))
     f["perf_table"] = len(re.findall(
         r"(?:测试|检测|试验|实验|性能)[^。；]{0,60}表\s*\d"
-        r"|表\s*\d[^。]{0,60}(?:测试|检测|试验|实验|性能|结果)", desc))
+        r"|表\s*\d[^。]{0,60}(?:测试|检测|试验|实验|性能|结果)"
+        r"|(?:测试|检测|试验|实验|性能|结果)[^。；]{0,40}(?:如下表|见下表|见表)", desc))
     f["test_res"] = len(re.findall(TESTRES, desc))
     f["model_claim"] = len(re.findall(MODEL, claims))
     f["mgmt"] = len(re.findall(MGMT, desc))
@@ -238,6 +250,7 @@ def features(t: str) -> dict:
     f["form_core"] = len(re.findall(FORM, core))
     f["model_core"] = len(re.findall(MODEL, core))
     f["eq_all"] = len(re.findall(r"[=＝]", desc))
+    f["chem"] = 1 if re.search(r"(?:配方|组分|重量份|原料配比|质量份)", c1) else 0
     # 著录项（著录项首页可能用全角括号，统一后再匹配）
     h = hdr.replace("（", "(").replace("）", ")")
     f["util"] = "实用新型专利" in h
@@ -292,12 +305,13 @@ def features(t: str) -> dict:
 # ---------------------------------------------------------------- 判据
 def means_judge(f: dict) -> dict:
     """第三章：手段判据。返回命中的条款与说明。"""
-    formula = f["form_core"] >= 1 or f["eq_all"] >= 2
+    formula = f["form_core"] >= 1 or f["c1_eq"] >= 1 or (f["eq_all"] >= 10 and f["param"] >= 50)
     hits, notes = [], []
 
     broad = False
     if f["c1_act_ratio"] >= T["act_ratio"] and f["c1_refs"] < 4 and f["c1_param"] < 3 \
-            and f["form_core"] == 0 and f["model_claim"] + f["model_core"] == 0:
+            and f["form_core"] == 0 and f["model_claim"] + f["model_core"] == 0 \
+            and f["c1_struct"] < 3 and f["c1_data_struct"] == 0:
         broad = True
         hits.append("第九条第一项（通用动作）")
     if f["c1_proc"] >= T["proc_n"] and f["c1_step"] and f["c1_param"] < 3 \
@@ -311,7 +325,8 @@ def means_judge(f: dict) -> dict:
         hits = [h for h in hits if "第九条" not in h and "第十条" not in h]
         notes.append("第十三条：说明书在发明内容/技术方案部分给出公式，视为手段可复现")
 
-    if not f["util"] and f["c1_refs"] >= T["refs_stack"] and f["c1_asm"] >= T["asm_stack"] \
+    if not f["util"] and f["claim_n"] >= T["claim_n_stack"] \
+            and f["c1_refs"] >= T["refs_stack"] and f["c1_asm"] >= T["asm_stack"] \
             and f["c1_param"] < 3 and f["exp"] == 0:
         hits.append("第十二条（结构堆砌）")
         notes.append(f"权1 部件 {f['c1_refs']} 个、装配关系 {f['c1_asm']} 处、无工程参数、无实施例")
@@ -322,13 +337,13 @@ def means_judge(f: dict) -> dict:
         hits.append("第十一条第一项（部件罗列且从权凑数）")
 
     if f["c1_struct"] >= 3 and f["exp"] <= T["exp_single"] and f["work"] == 0 \
-            and f["param"] < T["param_few"]:
+            and f["param"] < T["param_few"] and (f["c1_asm"] >= 2 or f["c1_refs"] >= 3):
         hits.append("第十一条第二项（仅一个实施例且无工作过程）")
 
     # 「管理」出现在设备名里（电池管理、热管理）不算事项型，独权有实体结构即排除本款
     if f["mgmt"] >= T["mgmt_n"] and f["var_def"] < 6 and f["form"] == 0 \
             and f["exp"] <= 1 and f["param"] < T["param_few"] \
-            and f["c1_struct"] < 3 and f["c1_refs"] < 4:
+            and f["c1_struct"] < 3 and f["c1_refs"] < 4 and f["auth_fields"] == 0:
         hits.append("第十四条（技术问题不落地）")
 
     return {"hit": bool(hits), "clauses": hits, "notes": notes}
@@ -344,6 +359,9 @@ def effect_judge(f: dict) -> dict:
     # 性能表/测试数值 = 确有验证，放行；仅"引用在先文献"证据弱，降为存疑而非放行
     if f["perf_table"] > 0 or f["test_res"] > 0:
         return {"hit": False, "clauses": [], "notes": ["有验证结构：性能测试表或测试结果数值"]}
+    if f["chem"] and f["exp"] >= 1:
+        return {"hit": True, "clauses": ["第十七条（化工材料无验证）"],
+                "notes": ["配方/组分完整，无性能测试表、无测试结果数值"]}
     if f["bg_cite"] > 0:
         return {"hit": False, "guarded": True, "clauses": ["第十六条（仅引用在先文献）"],
                 "notes": ["背景技术引用了在先文献，但无性能表、无测试数值：证据不足，记存疑"]}
@@ -359,7 +377,7 @@ def month_index(s: str) -> int | None:
         return None
 
 
-HARD_CLAUSES = ("第十二条（结构堆砌）", "第十条（功能性模块）")
+HARD_CLAUSES = ("第十二条（结构堆砌）", "第十条（功能性模块）", "第十七条（化工材料无验证）")
 
 
 def verdict_of(c: dict) -> tuple[str, list[str]]:
@@ -378,6 +396,8 @@ def verdict_of(c: dict) -> tuple[str, list[str]]:
     if hard:
         if any("第十二条" in h for h in hits):
             hints.append("结构案：核对附图、装配关系与实物，确认后再定")
+        return "非正常", hints
+    if any("第十七条" in h for h in c["effect"].get("clauses", [])):
         return "非正常", hints
     if soft and effect:
         return "非正常", hints
