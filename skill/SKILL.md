@@ -110,6 +110,7 @@ python3 scripts/subject_run.py --cases 合并.json -o 终版.json          # 第
 python3 scripts/subject_inventor.py --cases 合并.json -o 发明人.json   # 只跑 T20（subject_run 会调用它）
 python3 scripts/company_lookup.py --apps-file 申请人.json            # 工商四项：默认天眼查；--source qcc/auto 可切
 python3 scripts/inco_granted.py --json 申请人基准日.json       # T23 批量查（10 家一条检索式）
+python3 scripts/xys_login.py --check                                      # 香橼树登录；凭据在 ~/.xys/credential
 python3 scripts/xys_agent.py <代理师> --anchor <申请日> --agency "<代理机构>"   # 跨所直接记 na，不开浏览器
 
 # 出报告

@@ -127,6 +127,10 @@ python3 scripts/cache.py set company "<申请人全名>" --json '{
 ### 2.1 最快路径：跑脚本
 
 ```bash
+python3 scripts/xys_login.py --check                 # 已登录直接过；未登录按 ~/.xys/credential 自动登录
+python3 scripts/xys_login.py --save --user <账号>    # 保存凭据（600），密码交互输入
+python3 scripts/xys_login.py --status                # 只看凭据文件与账号
+
 # 锚本案申请日；没给 --anchor 就用今天
 python3 scripts/xys_agent.py 张亮 --anchor 2025-01-16
 python3 scripts/xys_agent.py 张亮 --years 2024,2025      # 只取分月表，自己算窗口

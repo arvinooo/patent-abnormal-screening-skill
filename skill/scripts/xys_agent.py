@@ -112,6 +112,14 @@ def _ready(sid: str, tid: str) -> None:
             if d.get("form"):
                 return
             if d.get("login"):
+                try:
+                    import xys_login
+                    cred = xys_login.load_credential()
+                    if cred:
+                        xys_login.login(cred[0], cred[1], sid=sid, tid=tid)
+                        continue
+                except Exception:
+                    pass
                 raise INCO.IncoError("香橼树未登录（页面跳登录）：%s" % d.get("url"))
             INCO.js("(()=>{location.reload();return 1;})()", sid, tid)
             time.sleep(8)

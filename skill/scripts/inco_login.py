@@ -53,7 +53,7 @@ def cmd_status() -> int:
 
 
 def cmd_check() -> int:
-    r = INCO.ensure_login(force=True)
+    r = INCO.ensure_login(force=False)
     print(json.dumps(r, ensure_ascii=False))
     return 0 if r.get("ok") else 1
 
