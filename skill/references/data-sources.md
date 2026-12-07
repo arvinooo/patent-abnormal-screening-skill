@@ -43,48 +43,11 @@ python3 scripts/extract_pdf.py --force <a.pdf>             # 改了脚本后强�
 
 ## 1. 工商数据（①社保 / 主营 / 标签）
 
-**一个接口拿齐：参保人数 + 经营范围 + 行业分类 + 企业标签。每主体调 1 次，落 `company` 缓存。**
+**天眼查独家取数：参保人数 + 经营范围 + 行业分类 + 企业标签，一个接口拿齐。每主体调 1 次，落 `company` 缓存（90 天）。**
 
-> 企查查和天眼查**都有参保人数**（企查查「参保人数」＝天眼查 `socialStaffNum`，同一公示口径）。
-> 同一主体只查一家：**默认天眼查**（会员额度按次计，VIP 100 次/天）；企查查作备选，积分不足时不要硬等。
+### 额度与登录
 
-### 企查查（备选：荣誉认定、天眼查额度不足时）
-
-额度（2026-11 官方口径，agent.qcc.com/guide）：
-- 注册送 500 积分（30 天有效）
-- 每日赠送（当日有效）：普通 100 / 企查查 VIP 150 / SVIP 200
-- 充值：1 元 = 10 积分，套餐 50／100／500 元，积分 2 年有效
-- 同一主体每月封顶：企业 100 积分、个体工商户 20、董监高 100
-- 会员价（人工查询）：个人 VIP 388 元/年、SVIP 1800 元/年；**会员只加每日赠送 50/100 积分，不替代 API 充值**
-
-批量取数（积分不足自动切天眼查）：
-
-```bash
-python3 scripts/company_lookup.py --apps-file 申请人.json --source auto   # auto | qcc | tyc
-```
-
-```bash
-# 取 Key（一次性）：https://agent.qcc.com/guide 注册 → 右上头像 →「获取我的 API KEY」
-npm install -g qcc-agent-cli
-qcc init --authorization "Bearer <KEY>"    # 落 ~/.qcc/config.json（权限600）
-qcc check
-qcc company get_company_registration_info "<公司名>" --json
-```
-
-MCP 直连（备选）：
-
-```json
-{"mcpServers":{"qcc-company":{"url":"https://agent.qcc.com/mcp/company/stream",
-  "headers":{"Authorization":"Bearer <KEY>"}}}}
-```
-
-返回含「参保人数」「人员规模」「国标行业」「经营范围」「企业类型」，与天眼查 `socialStaffNum` 口径一致。
-开放平台 410（无参保，别买错）/ 736（含 InsuredCount，6 元/次）只在批量离线时考虑。
-
-### 天眼查（主源）
-
-额度（天眼AI 正式期，2026-09-01 起）：Free 10 次/天、100 次/月；VIP 100 次/天、1000 次/月；SVIP 1000 次/天、10000 次/月。会员价：VIP 360 元/年、SVIP 1800 元/年。
-`company_lookup.py --source auto` 在企查查 402 后自动切本源，字段映射：`socialStaffNum`→参保人数、`industry`→国标行业、`businessScope`→经营范围、`tags`→荣誉标签（不含专精特新认定，按未豁免处理）。
+天眼AI 正式期（2026-09-01 起）：Free 10 次/天、100 次/月；VIP 100 次/天、1000 次/月；SVIP 1000 次/天、10000 次/月。会员价：VIP 360 元/年、SVIP 1800 元/年。
 
 ```bash
 npx -y tyc-cli@latest login --no-block      # OAuth 设备码，打印 URL + 验证码
@@ -92,22 +55,36 @@ npx -y tyc-cli@latest login --resume        # 网页授权后换 token（自动�
 npx -y tyc-cli@latest company registration-info "<申请人>" --compact
 ```
 
-字段：`socialStaffNum`（社保，0 与查无主体要区分）、`tags`（高企等）、`businessScope`、`industry`。
-可选补充：`company scale`、`intellectual_property ipr-score`、`company profile`（含"专利信息 N 条"）。patents/年报/风险/财务 403 → 用 profile 或 web_search 替代并标"权限受限"。
+### 批量取数
 
-### 兜底顺序
+```bash
+python3 scripts/company_lookup.py --apps-file 申请人.json
+```
 
-1. 天眼查 402/额度不足 → **立即切企查查**，不重试不等待
-2. 企查查积分不足 → 记待核并写明天眼查/企查查额度不足，不作猜测
-3. 两家都查无 → 标「未核（主体不在库）」；**院校/医院不在工商库属正常**，按 PDF (71) 判类型
-4. 参保是公示口径，可能滞后/年报为 0（新设未申报）→ 报告写"公示值 + 查询日期"
+字段映射：`socialStaffNum`→参保人数、`industry`→国标行业、`businessScope`→经营范围、`legalPersonName`→法定代表人（T21 聚组用）、`tags`→企业标签。专精特新档位直接由 tags 推：「小巨人」=国家级、「专精特新中小企业」=省级，不单独调用荣誉接口。
 
-### 落缓存
+### 调用形态
+
+tyc-cli 是天眼查 MCP 网关的命令行客户端：OAuth 登录（~/.tyc/config.json）→ 走 mcp.tianyancha.com 的 HTTP 接口取数。每次成功调用计额度 1 次；报错、查无结果计 0 次。
+
+### 结果口径
+
+| status | 含义 | 下一步 |
+|---|---|---|
+| ok | 取到工商 | 判 T23–T27 |
+| not_found | 范围搜索无精确匹配（名称与库不一致、新设未入库） | 记待核，写"天眼查查无该名称" |
+| quota_exhausted | 当日/当月额度耗尽 | 记待核，写"天眼查额度不足"；**耗尽后整批停调**，剩余家标 not_checked |
+| skipped_school / skipped_person | 院校/医院/自然人 | 不取数，按申请人栏判 |
+
+- 参保是公示口径，可能滞后/年报为 0（新设未申报）→ 报告写"公示值 + 查询日期"
+- 命中缓存（`company` 命名空间，90 天）不消耗额度
+
+### 落缓存（手工核对时用）
 
 ```bash
 python3 scripts/cache.py set company "<申请人全名>" --json '{
   "insured": 9, "scope": "细胞技术研发和应用；...", "industry": "科技推广和应用服务业",
-  "tags": ["高新技术企业"], "scale": "小型", "source": "企查查", "note": ""}'
+  "tags": "存续;小微企业;高新技术企业", "source": "天眼查", "note": ""}'
 ```
 
 ## 2. 代理师代理量（②，香橼树）
@@ -297,7 +274,7 @@ python3 scripts/cache.py prune --max-age 365
 
 ## 5. 凭据
 
-- 企查查 Key、天眼查 token、香橼树账号、incoPat 账号：**不写入 skill、不提交仓库、不进日志**
+- 天眼查登录态（~/.tyc/config.json）、香橼树账号、incoPat 凭据：**不写入 skill、不提交仓库、不进日志**
 - 缺凭据 → 该维标「待核查」，说明缺什么，让用户补
 
 ### 5.0 incoPat 开放 API 凭据（首选取数路径）
@@ -344,7 +321,7 @@ python3 scripts/inco_login.py --check                   # 检查并完成登录
 | `cache.py get` 一直 exit 1 | `list` 看键名是否完全一致（公司全名/姓名一字不差） |
 | incoPat 未登录 | 有凭据文件时脚本会自动登录；报 `need_credential` 就先跑 `inco_login.py --save` |
 | 香橼树表格空白 | 刷新一次；确认已登录该账号 |
-| 天眼查 402 | 切企查查 |
+| 天眼查 402 | 额度耗尽：整批停调，剩余家记 not_checked、报告写"天眼查额度不足" |
 
 ## 7. 出报告（md）
 
@@ -416,26 +393,20 @@ incoPat 结果行自带申请号、申请日、公开日、标题、申请人、
 
 ## 10. 企业资质（专精特新，豁免依据）
 
-```bash
-# 批量：去重 → 跳过院校/医院/自然人 → 缓存优先 → 积分耗尽立即停
-python3 scripts/company_lookup.py --apps-file 申请人.json
+专精特新档位由天眼查 `registration-info` 返回的 `tags` 直接推，不单独调用接口：
 
-# 单家（调试用）
-qcc operation get_honor_info "<申请人全名>" --json
+```bash
+python3 scripts/company_lookup.py --apps-file 申请人.json    # honor 字段即档位
 ```
 
-实测成本（2026-11-20，99 家）：工商 + 荣誉两个接口 1.58s/家；**积分在 30 家左右耗尽，之后全部 402**。
-`company_lookup.py` 检测到 402 后不再调用，剩余家数标 `credit_exhausted`；院校/医院/研究所与自然人不调用。
+| tags 含 | 档位 | 效果 |
+|---|---|---|
+| 小巨人 | 国家级小巨人 | T23–T27 跳过 |
+| 专精特新中小企业 | 省级专精特新 | T23–T27 跳过 |
+| 创新型中小企业 / 科技型中小企业 / 高新技术企业 | — | 不豁免 |
 
-返回：`名称 / 荣誉类型 / 级别 / 认证年份 / 发布日期 / 发布单位`。
-
-- 只返回**当前仍有效**的荣誉（查过期用 `get_historical_honor`）→ 不用自己算"认定 3 年"
-- 判定：名称含"专精特新"：
-  - `专精特新"小巨人"企业` + 级别`国家级` → 豁免生效
-  - `专精特新中小企业` + 级别`省级` → 豁免生效
-  - `创新型中小企业` / `科技型中小企业` / `高新技术企业` → **不算**
-- 实测（2026-11-09）：天津银河阀门 → 小巨人（国家级 2024）；深之蓝 → 专精特新中小企业（省级 2026）；德吾安/嵘通 → 均无专精特新（嵘通有"创新型中小企业"，不算）
-- 缓存：`company_honor`，90 天；1 次调用/主体
+实测（2026-11-21）：tags 含「专精特新中小企业」的确认豁免；「高新技术企业」「小微企业」不豁免。
+tags 不含认定的按未豁免处理；标签是天眼查加工口径，比官方名录可能滞后，边界案报告注明"以主管部门名单为准"。
 
 ## 11. 代理师代理量（补充）
 
@@ -454,7 +425,7 @@ qcc operation get_honor_info "<申请人全名>" --json
 |---|---|---|---|
 | `company` | 申请人全名 | 参保/经营范围/行业/法人/地址 | 90 天 |
 | `company_rd` | 申请人全名 | 授权发明专利件数 + 检索式 + 基准日 | 90 天 |
-| `company_honor` | 申请人全名 | 荣誉列表（名称/级别/年份） | 90 天 |
+| `company_honor` | 申请人全名 | 专精特新档位（tags 推得，随 company 记录） | 90 天 |
 | `inventor` | 第一发明人 + 窗口 + 共同发明人集合 | 原始记录（co_inventors/applicants/ipc）+ 检索式 | 7 天 |
 | `inventor_identity` | 发明人 + 本案申请人 | 剔重名结果（保留/剔除 + 理由） | 7 天 |
 | `xys_month` | `姓名\|年` | 香橼树整年分月表：months / total / month_sum | 30 天 |
@@ -498,5 +469,5 @@ python3 scripts/cache.py set facts "T20|田东兴|20241120-20251120" --json '{"n
 
 ## 主体步数据来源速查
 
-- 工商四项（类型/科技属性/社保/主营）：企查查 `get_company_registration_info`，缓存 90 天，键 = 申请人全名
+- 工商四项（类型/科技属性/社保/主营）：天眼查 `company registration-info`，缓存 90 天，键 = 申请人全名
 - 1e 授权发明：incoPat 指令检索（浏览器，无接口费用），缓存 90 天，键 = 申请人全名

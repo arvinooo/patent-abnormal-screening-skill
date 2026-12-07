@@ -2,6 +2,17 @@
 
 只记"判据口径"和"脚本行为"的变化，不记测试数据。
 
+# 变更记录
+
+只记"判据口径"和"脚本行为"的变化，不记测试数据。
+
+## 2026-12-07（工商数据只用天眼查）
+
+- `company_lookup.py` 移除企查查路径与 `--source` 参数：只走天眼查 `registration-info`，额度耗尽（quota_or_auth）整批停调、剩余家记 not_checked；查无精确匹配记 not_found，不触发停调。
+- 专精特新档位由天眼查 tags 直推（小巨人=国家级、专精特新中小企业=省级），不单独调用荣誉接口，0 额外成本。
+- 状态枚举更新：ok / skipped_school / skipped_person / not_found / quota_exhausted / not_checked。
+- 文档同步：data-sources §1/§10、SKILL 成本表、thresholds 豁免条、S2/S5/S7、ordering 成本表、排错表，全部只写天眼查口径。
+
 ## 2026-12-07（主体步改为全量核查）
 
 - 文本步（T01–T17、跨案）出三档初始判的口径不变；主体步（T20–T27）对全量案件逐件核查，只跑存疑案的过滤移除。

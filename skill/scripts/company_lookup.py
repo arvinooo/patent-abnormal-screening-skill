@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""第二层企业资质取数：去重、跳过不适用主体、缓存优先、积分耗尽即停。
+"""主体步企业资质取数（天眼查）：去重、跳过不适用主体、缓存优先、额度耗尽即停。
 
 用法:
     python3 scripts/company_lookup.py --apps-file apps.json      # ["A公司", …]
     python3 scripts/company_lookup.py --apps "A公司,B公司"
 
-为什么要有这一层:
-  - 企查查按次扣积分，一批 99 家会在 30 家左右耗尽（实测 402）。
+规则:
   - 院校、医院、研究所不适用 T23–T27，也不可能是专精特新，查了纯浪费。
   - 自然人没有工商主体，T24 直接按申请人栏判，不用查。
-  - 同一主体多案只查一次；命中缓存不重复花钱。
+  - 同一主体多案只查一次；命中缓存不花钱（缓存 90 天）。
+  - 专精特新取自天眼查 tags（「小巨人」=国家级、「专精特新中小企业」=省级），
+    荣誉不单独调用接口。
 
 输出: 一行 JSON
-  results[]  每家的 status（ok / skipped_school / skipped_person / missing / credit_exhausted）
+  results[]  每家的 status（ok / skipped_school / skipped_person / missing / not_found / quota_exhausted）
               + reg（参保人数、国标行业、经营范围等）+ honor（专精特新档位）
-  summary    花了多少积分调用、命中多少缓存、因积分耗尽剩多少
+  summary    花了多少次调用、命中多少缓存、因额度耗尽剩多少
+依赖: tyc-cli（优先已安装/已缓存二进制，回退 npx -y tyc-cli@latest），
+      OAuth 登录态在 ~/.tyc/config.json（`npx -y tyc-cli@latest login`）。
 """
 from __future__ import annotations
 
@@ -35,14 +38,6 @@ SCHOOL = re.compile(r"大学|学院|学校|研究所|研究院|科学院|医院|
                     r"事业单位|管理局|委员会|协会|学会|中心$")
 PERSON = re.compile(r"^[\u4e00-\u9fa5·]{2,4}$")
 CREDIT = re.compile(r"积分余额不足|积分不足|402")
-
-
-def _qcc(args: list[str], timeout: int = 60) -> dict:
-    r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    try:
-        return json.loads(r.stdout)
-    except ValueError:
-        return {"_raw": (r.stdout + r.stderr)[:200]}
 
 
 def _tyc_bin() -> list[str]:
@@ -72,16 +67,23 @@ def _tag_honor(tags) -> dict:
 
 
 def _tyc_reg(name: str, timeout: int = 90) -> dict:
-    """天眼查工商登记（免费/会员共用同一额度）。字段名与企查查同义，共用缓存与报告。"""
+    """天眼查工商登记。字段映射见模块 docstring；额度耗尽与查无主体在 main 里分流。"""
     r = subprocess.run(TYC + [name, "--compact"], capture_output=True, text=True,
                        timeout=timeout)
     try:
         d = json.loads(r.stdout)
     except ValueError:
-        return {"_error": "天眼查调用失败", "_raw": (r.stdout + r.stderr)[:200]}
+        return {"_error": "quota_or_auth", "_raw": (r.stdout + r.stderr)[:200]}
     base = (d.get("sources") or {}).get("base") or d.get("base") or {}
+    raw = (r.stdout + r.stderr)[:200]
     if not base:
-        return {"_error": "天眼查无此主体", "_raw": (r.stdout + r.stderr)[:200]}
+        # 区分查无主体（candidates 空）与额度/调用失败（message/402/额度字样）
+        txt = json.dumps(d, ensure_ascii=False)
+        if d.get("section") == "not_found" or '"candidates":[]' in txt:
+            return {"_error": "not_found", "_raw": raw}
+        if "402" in txt[:120] or "额度" in txt[:200] or "登录" in txt[:200]:
+            return {"_error": "quota_or_auth", "_raw": raw}
+        return {"_error": "not_found", "_raw": raw}
     tags = base.get("tags") or ""
     if isinstance(tags, list):
         tags = ";".join(map(str, tags))
@@ -97,32 +99,6 @@ def _tyc_reg(name: str, timeout: int = 90) -> dict:
         "tags": tags,
         "_source": "天眼查",
     }
-
-
-def _honor_level(honor: dict) -> dict:
-    """只认国家级小巨人、省级专精特新；其他荣誉不算豁免。"""
-    txt = json.dumps(honor, ensure_ascii=False)
-    if "积分余额不足" in txt or "402" in txt[:80]:
-        return {"error": "credit_exhausted"}
-    items = honor.get("honors") if isinstance(honor, dict) else None
-    if not isinstance(items, list):
-        # 兼容直接返回荣誉数组/其它形状
-        items = honor if isinstance(honor, list) else []
-    names, levels = [], []
-    for it in items:
-        if not isinstance(it, dict):
-            continue
-        n, lv = str(it.get("名称") or ""), str(it.get("级别") or "")
-        names.append(n)
-        levels.append(lv)
-    level = ""
-    for n, lv in zip(names, levels):
-        if "小巨人" in n and "国家级" in lv:
-            level = "国家级小巨人"
-            break
-        if "专精特新中小企业" in n and "省级" in lv:
-            level = "省级专精特新"
-    return {"waived": bool(level), "level": level, "names": names, "levels": levels}
 
 
 def _reg_brief(reg: dict) -> dict:
@@ -155,12 +131,10 @@ def _store(ns: str, key: str, payload: dict) -> None:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="企业资质批量取数（缓存优先）")
+    ap = argparse.ArgumentParser(description="企业资质批量取数（天眼查，缓存优先）")
     ap.add_argument("--apps-file", help="JSON 文件：申请人字符串数组")
     ap.add_argument("--apps", help="逗号分隔的申请人")
     ap.add_argument("--no-cache", action="store_true")
-    ap.add_argument("--source", choices=("qcc", "tyc", "auto"), default="tyc",
-                    help="tyc=天眼查（默认）；qcc=企查查；auto=企查查优先、积分不足切天眼查")
     ap.add_argument("--max-age", type=int, default=90)
     a = ap.parse_args(argv)
 
@@ -174,8 +148,7 @@ def main(argv=None) -> int:
 
     seen, results = set(), []
     live = cached = 0
-    dead = a.source == "tyc"          # 直接指定天眼查：跳过企查查
-    tyc_dead = False
+    quota_dead = False            # 天眼查额度耗尽后整批停调，剩余记 not_checked
     for name in apps:
         if not name or name in seen:
             continue
@@ -188,75 +161,39 @@ def main(argv=None) -> int:
             results.append({"applicant": name, "status": "skipped_person",
                             "note": "自然人：无工商主体，T24 按申请人栏判"})
             continue
-        reg = None if a.no_cache else _cached("company", name, a.max_age)
-        hon = None if a.no_cache else _cached("company_honor", name, a.max_age)
-        if reg and hon:
+        # 缓存命中：工商 + tags（专精特新档位由 tags 推）
+        reg_c = None if a.no_cache else _cached("company", name, a.max_age)
+        if reg_c:
             cached += 1
             results.append({"applicant": name, "status": "ok", "source": "cache",
-                            "reg": _reg_brief(reg), "honor": _honor_level(hon)})
+                            "reg": _reg_brief(reg_c),
+                            "honor": _tag_honor(reg_c.get("tags"))})
             continue
-        def via_tyc():
-            """天眼查取数；额度不足返回 credit_exhausted 记录。"""
-            nonlocal live, tyc_dead
-            if tyc_dead:
-                return {"applicant": name, "status": "credit_exhausted",
-                        "note": "本批额度已耗尽，未调用"}
-            reg = _tyc_reg(name)
-            live += 1
-            if reg.get("_error"):
-                tyc_dead = True
-                return {"applicant": name, "status": "credit_exhausted",
-                        "note": "天眼查额度不足或调用失败，未取到工商数据", "reg": reg}
-            _store("company", name, reg)
-            hc = None if a.no_cache else _cached("company_honor", name, a.max_age)
-            if hc:
-                honor = _honor_level(hc)
-                honor["note"] = "荣誉取自企查查缓存"
-            else:
-                honor = _tag_honor(reg.get("tags"))
-            return {"applicant": name, "status": "ok", "source": "tyc",
-                    "reg": _reg_brief(reg), "honor": honor}
-
-        if a.source == "tyc" and not a.no_cache:
-            reg_c = _cached("company", name, a.max_age)
-            if reg_c:
-                hc = _cached("company_honor", name, a.max_age)
-                honor = _honor_level(hc) if hc else _tag_honor(reg_c.get("tags"))
-                cached += 1
-                results.append({"applicant": name, "status": "ok", "source": "cache",
-                                "reg": _reg_brief(reg_c), "honor": honor})
-                continue
-
-        if a.source == "tyc" or dead:
-            results.append(via_tyc())
+        if quota_dead:
+            results.append({"applicant": name, "status": "not_checked",
+                            "note": "天眼查额度已耗尽，本批未调用"})
             continue
-
-        if reg is None:
-            reg = _qcc(["qcc", "company", "get_company_registration_info", name, "--json"])
-            live += 1
-            if "积分余额不足" in json.dumps(reg, ensure_ascii=False):
-                dead = True
-        if hon is None and not dead:
-            hon = _qcc(["qcc", "operation", "get_honor_info", name, "--json"])
-            live += 1
-            if "积分余额不足" in json.dumps(hon, ensure_ascii=False):
-                dead = True
-        if dead:                       # 本次刚发现积分不足 → 立即切天眼查，不留空转
-            results.append(via_tyc())
+        reg = _tyc_reg(name)
+        live += 1
+        if reg.get("_error") == "quota_or_auth":
+            quota_dead = True
+            results.append({"applicant": name, "status": "quota_exhausted",
+                            "note": "天眼查额度不足或登录失效，未取到工商数据", "reg": reg})
             continue
-        _store("company", name, reg or {})
-        if hon:
-            _store("company_honor", name, hon)
-        results.append({"applicant": name,
-                        "status": "missing" if "无匹配项" in (reg or {}) else "ok",
-                        "source": "live", "reg": _reg_brief(reg or {}),
-                        "honor": _honor_level(hon or {})})
+        if reg.get("_error"):    # 查无此主体 ≠ 额度问题：记 not_found，不触发停调
+            results.append({"applicant": name, "status": "not_found",
+                            "note": "天眼查范围搜索无精确匹配", "reg": reg})
+            continue
+        _store("company", name, reg)
+        results.append({"applicant": name, "status": "ok", "source": "tyc",
+                        "reg": _reg_brief(reg),
+                        "honor": _tag_honor(reg.get("tags"))})
 
     print(json.dumps({"results": results,
                       "summary": {"applicants": len(results), "live_calls": live,
                                   "cache": cached,
-                                  "credit_exhausted": sum(1 for r in results
-                                                          if r["status"] == "credit_exhausted"),
+                                  "quota_exhausted": sum(1 for r in results
+                                                         if r["status"] == "quota_exhausted"),
                                   "skipped": sum(1 for r in results
                                                  if r["status"].startswith("skipped"))}},
                      ensure_ascii=False, indent=1))

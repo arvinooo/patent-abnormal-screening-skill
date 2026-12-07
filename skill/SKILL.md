@@ -49,7 +49,7 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 全量案件逐件核查，顺序固定：
 
 ```text
-0 前置：查专精特新（qcc operation get_honor_info）
+0 前置：查专精特新（天眼查 registration-info 的 tags 字段）
    国家级专精特新"小巨人"、省级专精特新中小企业 → T23–T27 全部跳过：不取数、不否决
    其余（含创新型中小企业、科技型中小企业、高新技术企业） → 照常跑
 1 人：T20 发明人件数、T21 跨机构、T22 代理师代理量
@@ -86,8 +86,8 @@ incoPat 三维（T20/T21/T23）默认走开放 API（`~/.incopat/api_credential`
 | 查什么 | 平台 | 成本 |
 |---|---|---|
 | 授权发明专利件数 | incoPat 统计接口（pat=4 分组，PNC=CN） | 每申请人 1 次，约 2 秒，0 件额度 |
-| 社保、经营范围、行业 | 天眼查 `tyc company registration-info`（企查查备选） | 每申请人 1 次，约 3 秒 |
-| 专精特新荣誉 | 企查查 `qcc operation get_honor_info`；积分不足则按未豁免 | 每申请人 1 次 |
+| 社保、经营范围、行业 | 天眼查 `tyc company registration-info` | 每申请人 1 次，约 3 秒 |
+| 专精特新档位 | 随工商的 tags 字段带出（小巨人=国家级、专精特新中小企业=省级） | 0 额外调用 |
 | 代理师 12 个月代理量 | 香橼树代理师月度统计 | 每人 1 次 |
 | 发明人名下件数 | incoPat count | 每人 1 次，约 1 秒，0 件额度 |
 | 发明人机构列表（T21） | incoPat 检索接口 | 每人 1 页 20 条（按件计费） |
@@ -111,7 +111,7 @@ python3 scripts/cross_case.py --cases 合并.json --dir <PDF目录> -o 跨案.js
 # 主体步：全量案件逐件核查，三档都跑
 python3 scripts/subject_run.py --cases 合并.json -o 终版.json          # 主体步一键：工商 → T23 → T20 → 定案
 python3 scripts/subject_inventor.py --cases 合并.json -o 发明人.json   # 只跑 T20，全量案件（subject_run 会调用它）
-python3 scripts/company_lookup.py --apps-file 申请人.json            # 工商四项：默认天眼查；--source qcc/auto 可切
+python3 scripts/company_lookup.py --apps-file 申请人.json            # 工商四项 + 专精特新 tags，天眼查独家
 python3 scripts/inco_granted.py --json 申请人基准日.json       # T23 批量查（API：统计分组；回退浏览器批量式）
 python3 scripts/inco_api.py                                    # incoPat API 自检（26/2801/1）
 python3 scripts/xys_login.py --check                                      # 香橼树登录；凭据在 ~/.xys/credential
@@ -133,7 +133,7 @@ python3 scripts/experiment_order.py --pos <非正常样本目录> --neg <正常�
 
 ```text
 PDF 发明人栏为空，清单中也没有发明人信息，发明人件数无法核查
-天眼查额度不足 / 企查查积分不足，社保人数与经营范围没能取到，企业四项没法判
+天眼查额度不足，社保人数与经营范围没能取到，企业四项没法判
 香橼树本所名录查无代理师张三，近 12 个月代理量无法核实
 ```
 
