@@ -52,7 +52,7 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 0 前置：查专精特新（天眼查 registration-info 的 tags 字段）
    国家级专精特新"小巨人"、省级专精特新中小企业 → T23–T27 全部跳过：不取数、不否决
    其余（含创新型中小企业、科技型中小企业、高新技术企业） → 照常跑
-1 人：T20 发明人件数、T21 跨机构、T22 代理师代理量
+1 人：T20 发明人件数、T21 跨机构；T22 代理师代理量为独立模块（所内数据，非 API，见下）
 2 企业：T23 授权发明专利、T24 类型、T25 科技属性、T26 社保、T27 主营匹配
    专精特新命中时，这一行全部跳过
 ```
@@ -61,6 +61,8 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 只有三种情况记待核：源文件缺字段（申请人/发明人/代理机构/申请日）、平台积分不足或接口异常、平台查无此人或该主体。待核必须写清缺什么、哪个平台、查谁，不猜，也不默认放过。
 
 豁免只限 T23–T27，T20/T21/T22 照常否决——专精特新证明公司有研发实力，证明不了这篇没抄、这个人没爆量。豁免口径见 `stage2-subject/S7-exemptions.md`。
+
+**T22 是独立模块**：香橼树是所内系统、无 API，主体步主流程不调用它。取数走 `xys_agent.py`（需浏览器的办公机）或人工导入 facts（生产），判定读 `T22|姓名|窗口` 缓存；`subject_run` 跑不到该维时案子的 T22 落待核，不阻塞其他维度。
 
 ## 四、一件案子走一遍
 
@@ -88,7 +90,7 @@ incoPat 三维（T20/T21/T23）默认走开放 API（`~/.incopat/api_credential`
 | 授权发明专利件数 | incoPat 统计接口（pat=4 分组，PNC=CN） | 每申请人 1 次，约 2 秒，0 件额度 |
 | 社保、经营范围、行业 | 天眼查 `tyc company registration-info` | 每申请人 1 次，约 3 秒 |
 | 专精特新档位 | 随工商的 tags 字段带出（小巨人=国家级、专精特新中小企业=省级） | 0 额外调用 |
-| 代理师 12 个月代理量 | 香橼树代理师月度统计 | 每人 1 次 |
+| 代理师 12 个月代理量 | 香橼树（独立模块，非 API：办公机跑 xys_agent 或人工导入 facts） | 每人 1 次 |
 | 发明人名下件数 | incoPat count | 每人 1 次，约 1 秒，0 件额度 |
 | 发明人机构列表（T21） | incoPat 检索接口 | 每人 1 页 20 条（按件计费） |
 
@@ -114,7 +116,8 @@ python3 scripts/subject_inventor.py --cases 合并.json -o 发明人.json   # �
 python3 scripts/company_lookup.py --apps-file 申请人.json            # 工商四项 + 专精特新 tags，天眼查独家
 python3 scripts/inco_granted.py --json 申请人基准日.json       # T23 批量查（API：统计分组；回退浏览器批量式）
 python3 scripts/inco_api.py                                    # incoPat API 自检（26/2801/1）
-python3 scripts/xys_login.py --check                                      # 香橼树登录；凭据在 ~/.xys/credential
+# T22 独立模块（所内数据，非 API；生产无浏览器时人工导入 facts，见 S3 §0.1）
+python3 scripts/xys_login.py --check                                      # 需浏览器的办公机；凭据在 ~/.xys/credential
 python3 scripts/xys_agent.py <代理师> --anchor <申请日> --agency "<代理机构>"   # 跨所直接记 na，不开浏览器
 
 # 出报告

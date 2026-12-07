@@ -34,7 +34,9 @@ COMPANY = re.compile(r"公司|集团|厂|研究院|大学|事务所")
 
 
 def _run(cmd: list[str], timeout: int | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    # 子进程继承本进程环境（含 PATENT_CACHE_DIR / INCOPAT_API_*），避免缓存写串目录
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                          env=dict(os.environ))
 
 
 def _num(v):
