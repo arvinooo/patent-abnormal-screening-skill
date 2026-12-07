@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""第二层发明人件数（T20/T21 组数）批量跑：一个会话、团队锚定、只写数字。
+"""发明人件数（T20/T21 组数）批量跑：一个会话、团队锚定、只写数字。
 
 用法:
     python3 scripts/subject_inventor.py --cases 合并结果.json -o subject.json
@@ -7,7 +7,7 @@
 
 输入 cases：text_screen --json 经 load_list --merge 的行，至少含
     file / verdict / applicant / inventors / app_date / ipc / agency / agent
-只处理 verdict=存疑 的行。
+全量案件逐案核查（verdict 不作过滤，每件都跑 T20）。
 
 三条提速：
   1. 同一进程里逐个发明人取数，复用同一个 incoPat 会话（省掉每次重开窗口的 10s）。
@@ -75,8 +75,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-cache", action="store_true", help="不吃 facts 缓存")
     a = ap.parse_args(argv)
 
-    cases = [x for x in json.load(open(a.cases, encoding="utf-8"))
-             if x.get("verdict") == "存疑"]
+    cases = list(json.load(open(a.cases, encoding="utf-8")))   # 全量案件：T20 逐案核查，不只存疑案
     by_app = collections.Counter(x.get("applicant") for x in cases if x.get("applicant"))
 
     groups: dict[tuple, dict] = {}

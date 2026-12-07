@@ -11,6 +11,7 @@
     means   {"hit": bool, "clauses": [...], "notes": [...]}
     effect  {"hit": bool, "clauses": [...], "notes": [...]}
     verdict 非正常 | 存疑 | 正常   硬证据单判、软证据须与第十六条同时成立（见 thresholds.md）
+                                  三档为文本初始判；主体步对全量案件逐案核查，正常档也照跑
     hints   复核提示（结构案/仅缺验证数据，需人工看附图）
 
 判据编号与 `thresholds.md` 对应；改阈值改那里，本文件同步改常量。
@@ -384,7 +385,7 @@ def verdict_of(c: dict) -> tuple[str, list[str]]:
     """文本三档：非正常 / 存疑 / 正常。
 
     硬证据（第十二条、第十条）单独成立即非正常；其余手段条款属软证据，须与第十六条同时成立。
-    单一软证据或单一缺验证只记存疑，进第二层用主体事实判决。
+    三档是文本初始判；主体步对全量案件逐案核查主体事实（不再只跑存疑案）。
     实测见 references/ordering.md §3：硬判只留这两条，精确 94%。
     """
     hints = []
@@ -402,14 +403,14 @@ def verdict_of(c: dict) -> tuple[str, list[str]]:
     if soft and effect:
         return "非正常", hints
     if c["effect"].get("guarded"):
-        return "存疑", ["仅引用在先文献、无验证数据：进第二层"]
+        return "存疑", ["仅引用在先文献、无验证数据：待主体核查"]
     if soft or effect:
         if effect and not soft:
             hints.append("仅缺验证数据：核对是否属于机械结构无参数的情形")
         return "存疑", hints
     if c.get("util"):
-        return "存疑", ["实用新型无手段命中：按标准列存疑，进第二层"]
-    hints.append("文本无命中，按正常提交；主体未核")
+        return "存疑", ["实用新型无手段命中：待主体核查"]
+    hints.append("文本无命中；主体维度照常核查")
     return "正常", hints
 
 

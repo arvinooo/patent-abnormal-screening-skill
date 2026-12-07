@@ -1,20 +1,20 @@
 ---
 name: patent-abnormal-screening
-description: Use when the user supplies Chinese patent application text (PDF 公开文本 or Word 正文) and asks whether it is 非正常申请 (abnormal filing) under CNIPA Order No.77 — 判断"正常/非正常""非正常申请""77号令筛查"时。两层：第一层读 PDF 正文与同批跨案，0 查询出三档；第二层只跑存疑案，先查专精特新，命中则跳过企业资质类维度。
+description: Use when the user supplies Chinese patent application text (PDF 公开文本 or Word 正文) and asks whether it is 非正常申请 (abnormal filing) under CNIPA Order No.77 — 判断"正常/非正常""非正常申请""77号令筛查"时。两步：文本步读 PDF 正文与同批跨案出三档初始判，0 查询；主体步对全量案件逐件核查 T20–T27 八项，先查专精特新，命中则跳过企业资质类维度。
 ---
 
 # 专利非正常申请筛查
 
-## 一、分两层
+## 一、分两步
 
-| 层 | 输入 | 成本 | 出什么 |
+| 步 | 输入 | 成本 | 出什么 |
 |---|---|---|---|
-| 第一层 文本 | PDF 正文；同批 ≥2 件时加跨案核对 | 0 查询 | 非正常（结案）/ 存疑（进第二层）/ 正常（结案） |
-| 第二层 主体 | 只跑第一层存疑案 | 每主体 1 次 | 非正常 / 正常 / 待核 |
+| 文本步 | PDF 正文；同批 ≥2 件时加跨案核对 | 0 查询 | 三档初始判：非正常 / 存疑 / 正常 |
+| 主体步 | **全量案件逐件核查**（三档都跑） | 每主体 1 次 | 非正常 / 正常 / 待核 |
 
-一句话：**这件专利是为了保护技术，还是为了凑数。** 第一层看正文写没写出"怎么做、凭什么有效"、同批是不是把一件产品拆成多件；第二层看申请人、发明人像不像真在做这件事。
+一句话：**这件专利是为了保护技术，还是为了凑数。** 文本步看正文写没写出"怎么做、凭什么有效"、同批是不是把一件产品拆成多件；主体步看申请人、发明人像不像真在做这件事。文本步判非正常的，主体数据照取照记录，结论维持非正常。
 
-## 二、第一层：PDF 正文 + 跨案
+## 二、文本步：PDF 正文 + 跨案
 
 ### 判什么
 
@@ -32,10 +32,10 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 | T08 结构堆砌、T04 功能性模块 或 T17 化工材料无验证 成立 | 非正常 | 结束 |
 | T13 拆分型 或 T14 复制型 成立（同批 ≥2 件） | 非正常 | 结束，报告写组内件数与产品线 |
 | 其余手段条款成立，且 T11 同时成立 | 非正常 | 结束 |
-| 只有单一手段条款、只有 T11、或仅引用在先文献 | 存疑 | 进第二层 |
-| 无任何命中 | 正常 | 结束，不核主体 |
+| 只有单一手段条款、只有 T11、或仅引用在先文献 | 存疑 | 主体步照跑 |
+| 无任何命中 | 正常 | 主体步照跑 |
 
-硬证据只有 T04、T08、T17 三条。跨案两条是一票否决：按同申请人成组的事实定案，不与 T11 搭配。实用新型不适用 T11，只按手段判：硬证据记非正常，软证据记存疑进第二层。
+硬证据只有 T04、T08、T17 三条。跨案两条是一票否决：按同申请人成组的事实定案，不与 T11 搭配。实用新型不适用 T11，只按手段判：硬证据记非正常，软证据记存疑待主体核查。
 
 ### 拆分型与复制型
 
@@ -44,9 +44,9 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 - 单件送审记"未核（单件）"，不算命中。
 - 成组口径、判例、重合率算法见 `stage1-text/cross-case.md`。
 
-## 三、第二层：主体事实
+## 三、主体步：主体事实
 
-只跑第一层的存疑案，顺序固定：
+全量案件逐件核查，顺序固定：
 
 ```text
 0 前置：查专精特新（qcc operation get_honor_info）
@@ -57,10 +57,10 @@ description: Use when the user supplies Chinese patent application text (PDF 公
    专精特新命中时，这一行全部跳过
 ```
 
-判决：**八项一票否决，任一项成立 → 非正常**；全不成立 → 正常。
+判决：**八项一票否决，任一项成立 → 非正常**；全不成立 → 正常。文本步已判非正常的，主体数据照取，结论维持。
 只有三种情况记待核：源文件缺字段（申请人/发明人/代理机构/申请日）、平台积分不足或接口异常、平台查无此人或该主体。待核必须写清缺什么、哪个平台、查谁，不猜，也不默认放过。
 
-进入第二层的案子在第一层已有文本命中，一项主体事实就够定案。豁免只限 T23–T27，T20/T21/T22 照常否决——专精特新证明公司有研发实力，证明不了这篇没抄、这个人没爆量。豁免口径见 `stage2-subject/S7-exemptions.md`。
+豁免只限 T23–T27，T20/T21/T22 照常否决——专精特新证明公司有研发实力，证明不了这篇没抄、这个人没爆量。豁免口径见 `stage2-subject/S7-exemptions.md`。
 
 ## 四、一件案子走一遍
 
@@ -75,9 +75,9 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 | 性能测试表 / 测试数值 | 0 / 0 | 没给验证数据 |
 | 背景技术引用在先文献 | 0 处 | 没做检索比对 |
 
-第二层不用跑：T04（功能性模块 ≥3 处且无模型、无实施例）单独成立 → 非正常。
+T04（功能性模块 ≥3 处且无模型、无实施例）单独成立 → 文本步即非正常；主体步照取数据记录在案。
 
-对照：`CN118852128A 含2-吲哚酮的喹唑啉衍生物`，9 个实施例、2 张性能测试表、66 处带单位参数 → T11 放行，文本无命中 → 正常，不查主体。
+对照：`CN118852128A 含2-吲哚酮的喹唑啉衍生物`，9 个实施例、2 张性能测试表、66 处带单位参数 → T11 放行，文本无命中 → 主体步跑完八项全不成立才落正常。
 
 ## 五、数据从哪来、花多少
 
@@ -100,17 +100,17 @@ incoPat 三维（T20/T21/T23）默认走开放 API（`~/.incopat/api_credential`
 # 清单（随批附带的 xlsx/xls）：先读，把 PDF 里缺的申请人/发明人/代理机构补上
 python3 scripts/load_list.py <清单.xlsx> -o 清单.json
 
-# 第一层：一条命令出三档，逐案一行 JSON（默认 8 进程；PDF 正文不落缓存，避免占盘）
+# 文本步：一条命令出三档初始判，逐案一行 JSON（默认 8 进程；PDF 正文不落缓存，避免占盘）
 python3 scripts/text_screen.py <某批 PDF 目录> --json 结果.json [--workers 8]
 
 # 有清单时合并（PDF 已有的字段不覆盖，只补空）
 python3 scripts/load_list.py <清单.xlsx> --merge 结果.json -o 合并.json
 
-# 第一层跨案：自动分组 + 标题相似度 + 正文 20 字重合率，人读标题确认产品线
+# 跨案核对：自动分组 + 标题相似度 + 正文 20 字重合率，人读标题确认产品线
 python3 scripts/cross_case.py --cases 合并.json --dir <PDF目录> -o 跨案.json
-# 第二层：只对 verdict=存疑 的案子跑 S1–S7
-python3 scripts/subject_run.py --cases 合并.json -o 终版.json          # 第二层一键：工商 → T23 → T20 → 定案
-python3 scripts/subject_inventor.py --cases 合并.json -o 发明人.json   # 只跑 T20（subject_run 会调用它）
+# 主体步：全量案件逐件核查，三档都跑
+python3 scripts/subject_run.py --cases 合并.json -o 终版.json          # 主体步一键：工商 → T23 → T20 → 定案
+python3 scripts/subject_inventor.py --cases 合并.json -o 发明人.json   # 只跑 T20，全量案件（subject_run 会调用它）
 python3 scripts/company_lookup.py --apps-file 申请人.json            # 工商四项：默认天眼查；--source qcc/auto 可切
 python3 scripts/inco_granted.py --json 申请人基准日.json       # T23 批量查（API：统计分组；回退浏览器批量式）
 python3 scripts/inco_api.py                                    # incoPat API 自检（26/2801/1）
@@ -124,7 +124,7 @@ python3 scripts/build_report.py 结果.json -o 报告.md --title 批次名
 python3 scripts/experiment_order.py --pos <非正常样本目录> --neg <正常样本目录>
 ```
 
-主体要调平台，命令见 `references/data-sources.md`；缓存 90 天，查过的别重查。
+主体步要调平台，命令见 `references/data-sources.md`；缓存 90 天，查过的别重查。全量核查下去重更关键——同申请人/同发明人只查一次。
 
 ### 报告怎么写（给律师看）
 
@@ -165,4 +165,4 @@ PDF 发明人栏为空，清单中也没有发明人信息，发明人件数无�
 - 数据拿不到记待核，不默认通过，也不凭空判不过。
 - 结构案（T08、T05）出结论时附"核对附图"，图文排版会让附图标记数差 2–26 个。
 - 拆分型按标题成组判，产品线边界靠人读标题；判错的后果是整组判非正常，判例见 `cross-case.md`。
-- 文本无命中直接按正常提交，不核主体：主体是空的案子本流程识别不了。
+- 文本无命中的案子也要过主体步：文本干净的凑数案（如纯实用新型小厂）靠主体事实兜底。

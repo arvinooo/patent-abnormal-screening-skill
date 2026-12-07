@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""第二层一键跑：工商 → T23 → T20 → 定案，输出逐案结论 JSON。
+"""主体八项一键跑：工商 → T23 → T20 → 定案，输出逐案结论 JSON。
 
 用法:
     python3 scripts/subject_run.py --cases 合并.json -o 终版.json
     python3 scripts/subject_run.py --cases 合并.json -o 终版.json --no-fetch   # 只吃缓存重算结论
 
-流程（只处理 verdict=存疑 的行）:
+流程（全量案件，逐案完整跑所有维度）:
     1. company_lookup  ：工商四项 + 专精特新（院校/自然人跳过，缓存优先，默认天眼查）
     2. inco_granted    ：T23 授权发明（企业，院校不适用；缓存 90 天）
     3. subject_inventor：T20 发明人件数（IPC 写进检索式；缓存 facts）
-    4. 定案            ：八项一票否决；缺字段/额度不足/查询超时记待核并写明原因
+    4. 定案            ：文本命中或八项任一成立 → 非正常；缺字段/额度不足/查询超时记待核
 
 判据与阈值见 thresholds.md；本脚本只负责取数与拼装，不改口径。
 """
@@ -76,7 +76,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     cases = json.load(open(a.cases, encoding="utf-8"))
-    suspect = [x for x in cases if x.get("verdict") == "存疑"]
+    suspect = list(cases)          # 全量案件逐案跑：每件都要核全部主体维度
     work = tempfile.mkdtemp(prefix="subject-")
     apps = sorted({x["applicant"] for x in suspect if x.get("applicant")})
 
@@ -160,9 +160,7 @@ def main(argv=None) -> int:
     out_rows = []
     for x in cases:
         x = dict(x)
-        if x.get("verdict") != "存疑":
-            out_rows.append(x)
-            continue
+        # 文本判据已在 text_screen 给出非正常的，主体维度照取照记录，结论仍非正常
         if x["file"] in convicted:
             x["verdict"], x["reason"] = "非正常", convicted[x["file"]]
             out_rows.append(x)
@@ -170,13 +168,13 @@ def main(argv=None) -> int:
         rec = inventor.get(x["file"]) or {}
         n = rec.get("n")
         name = (x.get("inventors") or [None])[0]
-        if n is not None and n >= 5:
+        if n is not None and n >= 5 and x.get("verdict") != "非正常":
             x["verdict"] = "非正常"
             x["reason"] = f"发明人{name}在本案申请日前 12 个月内有 {n} 件申请"
             out_rows.append(x)
             continue
         hits, waived = _dims(x, company, granted)
-        if hits:
+        if hits and x.get("verdict") != "非正常":
             x["verdict"], x["reason"] = "非正常", "；".join(hits[:2])
             out_rows.append(x)
             continue
@@ -184,6 +182,7 @@ def main(argv=None) -> int:
         appn = x.get("applicant") or ""
         if not name:
             pending.append("PDF 与清单都没有发明人")
+            # 发明人栏为空本身即源文件缺字段，记待核
         elif n is None:
             pending.append("发明人件数与跨机构未核")
         elif len([o for o in (rec.get("orgs") or []) if COMPANY.search(str(o))]) >= 3:
@@ -195,6 +194,10 @@ def main(argv=None) -> int:
         gg = granted.get(appn) or {}
         if gg.get("granted_invention") == 1 and gg.get("same_party") is None:
             pending.append("唯一一件授权发明的权利人未核")
+        if x.get("verdict") == "非正常":
+            # 文本层已定非正常：主体数据补记在案，不降级
+            out_rows.append(x)
+            continue
         if pending:
             x["verdict"], x["reason"] = "待核", "；".join(pending)
             out_rows.append(x)
