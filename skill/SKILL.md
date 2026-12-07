@@ -42,7 +42,7 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 - 拆分型：同申请人 ≥2 件、申请日跨度 ≤12 个月、组内发明名称全围同一产品/设备的 → 非正常，组内各件都算。
 - 复制型：两件正文 20 字片段重合 ≥50%，技术问题与原理一致、差异仅在参数的 → 非正常，两件都算。
 - 单件送审记"未核（单件）"，不算命中。
-- 成组口径、判例、重合率算法见 `stage1-text/cross-case.md`。
+- 成组口径、判例、重合率算法见 `rules/T-cross.md`。
 
 ## 三、主体步：主体事实
 
@@ -60,7 +60,7 @@ description: Use when the user supplies Chinese patent application text (PDF 公
 判决：**八项一票否决，任一项成立 → 非正常**；全不成立 → 正常。文本步已判非正常的，主体数据照取，结论维持。
 只有三种情况记待核：源文件缺字段（申请人/发明人/代理机构/申请日）、平台积分不足或接口异常、平台查无此人或该主体。待核必须写清缺什么、哪个平台、查谁，不猜，也不默认放过。
 
-豁免只限 T23–T27，T20/T21/T22 照常否决——专精特新证明公司有研发实力，证明不了这篇没抄、这个人没爆量。豁免口径见 `stage2-subject/S7-exemptions.md`。
+豁免只限 T23–T27，T20/T21/T22 照常否决——专精特新证明公司有研发实力，证明不了这篇没抄、这个人没爆量。豁免口径见 `rules/exemptions.md`。
 
 **T22 是独立模块**：香橼树是所内系统、无 API，主体步主流程不调用它。取数走 `xys_agent.py`（需浏览器的办公机）或人工导入 facts（生产），判定读 `T22|姓名|窗口` 缓存；`subject_run` 跑不到该维时案子的 T22 落待核，不阻塞其他维度。
 
@@ -155,10 +155,10 @@ PDF 发明人栏为空，清单中也没有发明人信息，发明人件数无�
 |---|---|
 | 每条判据的原文和边界（判案时对照） | `非正常判定标准.md` |
 | 所有阈值、方向、成本、实测命中 | `thresholds.md` |
-| 怎么从 PDF 里数出部件数、实施例数、参数处数 | `stage1-text/procedure.md` |
-| 拆分型、复制型怎么成组、怎么算重合率 | `stage1-text/cross-case.md` |
-| 发明人件数、跨机构、代理师、授权发明、工商四项 | `stage2-subject/S1`–`S5` |
-| 专精特新豁免范围 | `stage2-subject/S7-exemptions.md` |
+| 怎么从 PDF 里数出部件数、实施例数、参数处数 | `rules/T-text.md` |
+| 拆分型、复制型怎么成组、怎么算重合率 | `rules/T-cross.md` |
+| 发明人件数、跨机构、代理师、授权发明、工商四项 | `rules/T20`–`rules/T23`、`rules/T24-27` |
+| 专精特新豁免范围 | `rules/exemptions.md` |
 | 为什么是这个顺序、精确率怎么来的 | `references/ordering.md` |
 | 平台账号、检索字段、缓存协议 | `references/data-sources.md` |
 
