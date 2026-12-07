@@ -195,23 +195,44 @@ python3 scripts/cache.py set agent_month "张亮|2026-11-10" --json '{
 
 ## 3. 发明人（T20 有效件数 + T21 跨机构）
 
-走 incoPat 浏览器，0 平台接口成本。
+API 优先：`~/.incopat/api_credential`（JSON：client_id/client_secret/user/password，权限 600）存在时，
+T20/T21 走开放平台 HTTP 接口；凭据不存在时回退浏览器。两路径输出字段一致（records 结构见 inco_inventor.py）。
+
+### 3.0 API 路径（当前默认）
+
+| 动作 | 接口 | 计费 | 说明 |
+|---|---|---|---|
+| 窗口内原始件数 | count（5.1，`/api/search/count/`） | 按次 | 一发返回总数，0 件记录 |
+| 常见名溢出（>300）剔重名 | count 交集式 `IN=(A) AND IN=(B) AND AD=[窗口]` | 按次 | 0 件记录，取代浏览器翻全量 |
+| records / T21 机构列表 | 检索（4.1，`/api/search/incosearch/`） | **按件** | 每页 20 条，翻页上限 400 条；字段只取 an+ap-or（T21）或全家桶 |
+| T23 授权数 | 单字段统计（5.2，`/api/analysis/oned1/`） | 按次 | `asField=pat`，取 `pat=4`（发明授权）格；表达式带 `AND PNC=(CN)` 排除海外同族 |
+| T23 唯一件权利人核对 | count：`PN=(公开号) AND AP-OR=(申请人) AND PATENTEE=(申请人)` | 按次 | 1 或 0 |
+
+用法量纪律（写死在 inco_api.py）：默认限速 5 次/秒；每次调用累加 `cache/api_usage.json`
+（count/stat 记次数、search 记件数）与开放平台后台额度对账；`rows` 默认 1，T21 走 20。
+
+成本对照（500 案/年规模）：T20/T23 走 count+统计 ≈1600 次（0 件额度）；
+T21 检索 ≈3000–4000 件，1 万件档（0.085 万元/年）绰绰有余。
+
+```bash
+python3 scripts/inco_api.py            # 自检：三条已知答案 26/2801/1 全对即通
+```
 
 ### 3.1 最快路径：跑脚本
 
 ```bash
 python3 scripts/inco_inventor.py --names "金锐博,王键,张钦崇" --out cache/inventor_batch.json
-# 复用已有会话、只关自己开的那个；单人就把 --names 去掉直接传名字
+# API 凭据在时自动走 API；单人就把 --names 去掉直接传名字
 ```
 
 脚本对每个发明人：
 
-1. `IN=(姓名) AND AD=[窗口起 TO 窗口止]` 检索；
-2. 结果页每页调到 100，翻页收集结果行；
-3. 按申请号去重（一案双申只算 1 件）；
-4. 对本案其余发明人各跑一次同窗口 `IN=(...)`，按申请号求交集，标 `co_inventors`（剔重名用）。
+1. `IN=(姓名) AND AD=[窗口起 TO 窗口止]` 检索（API：count 先出原始总数；需要 records 时逐页 20 条）；
+2. 结果按申请号去重（一案双申只算 1 件）；
+3. 对本案其余发明人各跑一次同窗口 `IN=(...)`，按申请号求交集，标 `co_inventors`（剔重名用）；
+4. 常见名溢出（>300 条）且走 API 时：交集式/申请人锚定直接用 count 计数，不拉全量。
 
-结果页每页调到 100 并翻页取全（`inco_client.inventor_patents` 的 `all_pages=True`）：窗口内 131 条约 75 秒取完。`records` 须覆盖全部结果行，否则计数与剔重名都不可用。
+浏览器路径耗时参考：窗口内 131 条约 75 秒；API 路径同量约 10 秒（翻页 7 次）。
 
 | 判据 | 检索式 | 取数方式 |
 |---|---|---|
@@ -279,7 +300,22 @@ python3 scripts/cache.py prune --max-age 365
 - 企查查 Key、天眼查 token、香橼树账号、incoPat 账号：**不写入 skill、不提交仓库、不进日志**
 - 缺凭据 → 该维标「待核查」，说明缺什么，让用户补
 
-### 5.1 incoPat 自动登录
+### 5.0 incoPat 开放 API 凭据（首选取数路径）
+
+凭据文件：默认 `~/.incopat/api_credential`（权限 600），可用 `INCOPAT_API_CRED` 覆盖路径。
+格式：`{"client_id":"…","client_secret":"…","user":"…","password":"…"}`，手工写入，不进项目目录。
+存在即自动启用 API（inco_api.py），所有取数脚本优先走 HTTP；删除/缺失则回退浏览器。
+
+```bash
+chmod 600 ~/.incopat/api_credential
+python3 scripts/inco_api.py        # 自检三条已知答案（26/2801/1）
+```
+
+计费与用量：count/统计按次（0 件额度）、检索按件（每页 20 条）；
+用量自动记在 `cache/api_usage.json`，与 https://apitest.incopat.com 后台额度对账。
+测试环境域名 apitest.incopat.com；正式账号用 `INCOPAT_API_BASE` 切正式域名。
+
+### 5.1 incoPat 自动登录（浏览器回退路径用）
 
 凭据文件：默认 `~/.incopat/credential`（权限 600），可用 `INCOPAT_CREDENTIAL_FILE` 覆盖。
 格式 `{"user": "...", "password": "..."}`，由脚本写入，不进项目目录。

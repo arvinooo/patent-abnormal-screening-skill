@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T23 授权发明专利：多申请人批量计数（比逐家单查快约 2 倍，口径不变）。
+"""T23 授权发明专利：API 优先（统计接口分组计数，0 件记录），浏览器回退。
 
 用法:
     python3 scripts/inco_granted.py --json apps.json        # [{"applicant":"…","base_date":"2025-08-14"}, …]
@@ -7,8 +7,10 @@
 
 输出: 一行 JSON，results 逐申请人给出 granted_invention / mode / source。
 缓存: 命名空间 granted，键 = 申请人|基准日，90 天；命中不重复取数。
-口径与 `inco_client.granted_invention()` 一致：AP=(申请人) AND AD=[19850101 TO 基准日]，
-只数公开号尾码 B（发明授权公告）的行；超翻页上限自动回退单查。
+API 口径（~/.incopat/api_credential 存在时启用）：
+  AP=(申请人) AND AD=[19850101 TO 基准日] AND PNC=(CN)，单字段统计按 pat 分组，
+  pat=4（发明授权）即授权数；恰好 1 件时检索 pat=(4) 取公开号核对 AP-OR=PATENTEE。
+无 API 凭据时回退浏览器版 inco_client.granted_invention_batch（翻页数尾码 B）。
 """
 from __future__ import annotations
 
@@ -20,6 +22,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import cache
+
+try:
+    import inco_api as API
+    API_ready = os.path.exists(API.CRED_FILE)
+except Exception:
+    API = None
+    API_ready = False
+
 import inco_client as INCO
 
 NS = "granted"
@@ -42,6 +52,10 @@ def _set(applicant: str, base: str, payload: dict) -> None:
     cache._save(NS, store)
 
 
+def _api_path() -> bool:
+    return API_ready
+
+
 def _check_single_party(results: list[dict]) -> None:
     """授权数恰好 1 的申请人：核对唯一一件的申请人(原始)与当前权利人是否一致。
 
@@ -60,13 +74,21 @@ def _check_single_party(results: list[dict]) -> None:
             if isinstance(rows, list) and rows:
                 pub = rows[0].get("pub") or ""
         if not pub and ap and rec.get("base_date"):
-            g = INCO.granted_invention(ap, rec["base_date"])   # 补取结果行拿公开号
-            rows = g.get("rows") or []
-            pub = (rows[0].get("pub") or "") if rows else ""
+            # 单件公开号补取：API 取 pat=(4) 的那件；浏览器取首页行
+            if _api_path():
+                g = API.granted_invention(ap, rec["base_date"])
+                pub = (g.get("single_pubs") or [""])[0]
+            else:
+                g = INCO.granted_invention(ap, rec["base_date"])
+                rows = g.get("rows") or []
+                pub = (rows[0].get("pub") or "") if rows else ""
         if not pub:
             rec["party_error"] = "唯一授权发明的公开号没取到"
             continue
-        p = INCO.patent_party(pub, ap)
+        if _api_path():
+            p = API.patent_party(pub, ap)
+        else:
+            p = INCO.patent_party(pub, ap)
         rec["single_pub"] = pub
         rec["same_party"] = p.get("same")
         if p.get("error"):
@@ -121,10 +143,21 @@ def main(argv=None) -> int:
                             "granted_invention": None, "source": "cache-miss"})
         todo = []
     if todo:
-        batch = INCO.granted_invention_batch(todo, chunk=a.chunk)
         for key in todo:
-            rec = batch.get(key[0]) or {"applicant": key[0], "base_date": key[1],
-                                        "granted_invention": None, "error": "批量结果缺失"}
+            rec = None
+            if _api_path():
+                try:
+                    rec = API.granted_invention(key[0], key[1])
+                    rec["mode"] = "api-stat"
+                except Exception as e:
+                    rec = {"applicant": key[0], "base_date": key[1],
+                           "granted_invention": None, "mode": "api", "error": str(e)[:160]}
+            if rec is None or rec.get("granted_invention") is None:
+                batch = INCO.granted_invention_batch([key], chunk=1)
+                rec = batch.get(key[0]) or {"applicant": key[0], "base_date": key[1],
+                                            "granted_invention": None,
+                                            "error": "批量结果缺失"}
+                rec.setdefault("mode", "browser-fallback")
             rec["source"] = "live"
             _set(key[0], key[1], rec)
             results.append(rec)

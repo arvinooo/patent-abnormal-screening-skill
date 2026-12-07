@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""发明人取数（incoPat，浏览器，无接口费用）：窗口内专利 + 申请人 + 共同发明人。
+"""发明人取数（incoPat）：API 优先（count 组合，0/少量记录），浏览器回退。
 
 用法:
     python3 scripts/inco_inventor.py "金锐博" [--anchor 2026-11-10] [--co "张三,李四"]
@@ -8,15 +8,18 @@
 做什么（两件事）:
 
     1) 窗口内件数（1.2）
-       expr = IN=(姓名) AND AD=[窗口起 TO 窗口止]
-       结果行按申请号去重计件；页脚每页调 100，必要时翻页。
+        expr = IN=(姓名) AND AD=[窗口起 TO 窗口止]
+        API 路径：count 一发得原始总数；records 仅在需要 T21 机构列表时按 20 条/页取。
+        浏览器路径：结果行按申请号去重计件；页脚每页调 100，必要时翻页。
     2) 剔重名（stage2-subject/S1-inventor.md §2）
-       窗口内同名记录 ≤300：拉全量，对 --co 各跑一次同窗口检索，按申请号求交集标 co_inventors。
-       窗口内同名记录 >300（常见名溢出）：不拉全量，改用交集式
-         IN=(第一发明人) AND IN=(其余发明人) AND AD=[窗口] 直接计数。
-       本案只有一个发明人时传 --applicant，改用 AP=(申请人) AND IN=(发明人) 锚定。
+        窗口内同名记录 ≤300：拉全量，对 --co 各跑一次同窗口检索，按申请号求交集标 co_inventors。
+        窗口内同名记录 >300（常见名溢出）：不拉全量，改用交集式
+          IN=(第一发明人) AND IN=(其余发明人) AND AD=[窗口] 直接计数（count）。
+        本案只有一个发明人时传 --applicant，改用 AP=(申请人) AND IN=(发明人) 锚定。
 
-窗口：默认锚点=今天，往前 365 天；有本案申请日时传 --anchor（有申请号先从 incoPat 取回申请日）。
+窗口：默认锚点=今天，往前 365 天；有本案申请日时传 --anchor。
+
+凭据：~/.incopat/api_credential 存在时走 API（inco_api.py）；否则回退浏览器 bsk。
 
 输出（stdout，JSON）:
     {"inventor":"焦劼","window":[start,end],"total_raw":16,
@@ -24,8 +27,6 @@
                  "app_date":"20260730","title":"…","applicants":["…"],
                  "ipc":"A23F3/34","type":"发明申请","co_inventors":[]}],
      "stat":{"发明申请":15,"发明授权":1}}
-
-依赖: bsk CLI（daemon + 浏览器已登录 incoPat）。
 """
 from __future__ import annotations
 
@@ -38,6 +39,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import inco_client as INCO
+
+try:
+    import inco_api as API
+    API_ready = os.path.exists(API.CRED_FILE)
+except Exception:
+    API = None
+    API_ready = False
 
 COMMON_NAMES = set("""张伟 王伟 王芳 李娜 刘洋 李伟 王静 张敏 李静 王秀英 张丽 李秀英
 刘伟 王强 张杰 李强 王勇 张军 李军 王杰 张勇 李勇 刘杰 王涛""".split())
@@ -67,10 +75,45 @@ def _dedup(rows: list[dict]) -> list[dict]:
 
 
 def _collect(expr: str) -> dict:
-    """跑一次检索并按申请号去重取全记录。"""
+    """跑一次检索并按申请号去重取全记录。API 优先（逐页 20 条），浏览器回退。"""
+    if API_ready:
+        try:
+            rows, seen = [], set()
+            total = None
+            for frm in range(0, 400, 20):
+                r = API.search(expr, fields="pn,an,ad,ti-cn,ap-or,pat", rows=20, frm=frm)
+                total = r["total"]
+                got = r.get("rows") or []
+                if not got:
+                    break
+                for x in got:
+                    k = x.get("an") or x.get("pn")
+                    if k and k not in seen:
+                        seen.add(k)
+                        # 统一字段名与浏览器版 records 兼容
+                        rows.append({
+                            "pub": x.get("pn"), "app_no": x.get("an"),
+                            "app_date": (x.get("ad") or "").replace("-", ""),
+                            "title": x.get("ti-cn") or "",
+                            "applicants": [o.strip() for o in (x.get("ap-or") or
+                                        "").replace("；", ";").split(";") if o.strip()],
+                            "type": {"1": "发明申请", "4": "发明授权",
+                                     "2": "实用新型", "3": "外观设计"}.get(
+                                        (x.get("pat") or [""])[0], ""),
+                        })
+                if frm + 20 >= total:
+                    break
+            return {"expr": expr, "total_raw": total, "stat": {}, "records": rows,
+                    "error": None, "mode": "api"}
+        except Exception as e:
+            return _collect_browser(expr, err=str(e)[:120])
+    return _collect_browser(expr)
+
+
+def _collect_browser(expr: str, err: str = None) -> dict:
     r = INCO.search(expr, all_pages=True)
     return {"expr": expr, "total_raw": r.get("count"), "stat": r.get("stat") or {},
-            "records": _dedup(r.get("rows") or []), "error": r.get("error")}
+            "records": _dedup(r.get("rows") or []), "error": r.get("error") or err}
 
 
 def fetch_one(name: str, anchor: str | None, co: list[str],
@@ -98,6 +141,33 @@ def fetch_one(name: str, anchor: str | None, co: list[str],
                 "error": base.get("error") or "检索未返回条数"}
 
     if total > cap:
+        # 常见名溢出：API 路径直接用 count 三连（原始/交集/申请人锚定），0 记录消耗
+        if API_ready:
+            if others:
+                n = sum(
+                    API.count(f"IN=({name}) AND IN=({other}) AND {win}")
+                    for other in others[:3])
+                return {"inventor": name, "window": [start, end],
+                        "anchor": anchor or dt.date.today().isoformat(),
+                        "total_raw": total, "count": n, "records": [],
+                        "mode": "intersect-count", "co": others,
+                        "common_name": name in COMMON_NAMES,
+                        "note": ("常见名溢出，按共同发明人交集计数（count）："
+                                 "交集为 0 时件数按 0 记" % ()) if False else
+                                "常见名溢出，按共同发明人交集计数（count）；交集为 0 时件数按 0 记"}
+            if applicant:
+                n = API.count(f"AP=({applicant}) AND IN=({name}) AND {win}")
+                return {"inventor": name, "window": [start, end],
+                        "anchor": anchor or dt.date.today().isoformat(),
+                        "total_raw": total, "count": n, "records": [],
+                        "mode": "applicant-count", "applicant": applicant,
+                        "common_name": name in COMMON_NAMES,
+                        "note": "常见名溢出，按申请人锚定计数（count）"}
+            return {"inventor": name, "window": [start, end], "count": None,
+                    "total_raw": total,
+                    "common_name": True if name in COMMON_NAMES else None,
+                    "note": "常见名溢出且无共同发明人/申请人可锚定，保持存疑"}
+        # 浏览器回退路径（原逻辑）：
         # 常见名溢出：no_co 且给了申请人 → 先用申请人锚定，一条检索解决
         if no_co and applicant:
             c = _collect(f"AP=({applicant}) AND IN=({name}) AND {win}")
